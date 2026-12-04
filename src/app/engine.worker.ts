@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js'
 import { analyse, pickMove, rankMoves } from './engine'
 import { botById } from './bots'
-import { isBook } from './openings'
+import { isBookMove } from './openings'
 
 type Request =
   | { id: number; type: 'move'; fen: string; botId: string }
@@ -37,9 +37,10 @@ function configFor(botId: string) {
   }
 }
 
-function grade(loss: number, inBook: boolean): Grade {
-  if (loss < 25) return 'best'
-  if (loss < 50) return inBook ? 'book' : 'excellent'
+function grade(loss: number, inBook: boolean, isBest: boolean): Grade {
+  if (isBest) return 'best'
+  if (inBook) return 'book'
+  if (loss < 50) return 'excellent'
   if (loss < 100) return 'good'
   if (loss < 180) return 'inaccuracy'
   if (loss < 320) return 'mistake'
@@ -71,12 +72,15 @@ function reviewGame(pgn: string, depth: number, id: number) {
     const best = ranked[0]
     const played = ranked.find(
       (entry) =>
-        entry.move.from === move.from && entry.move.to === move.to,
+        entry.move.from === move.from &&
+        entry.move.to === move.to &&
+        entry.move.promotion === move.promotion,
     )
     const loss = Math.max(0, (best?.score ?? 0) - (played?.score ?? 0))
     seen.push(move.san)
-    const inBook = isBook(seen)
-    const resultGrade = grade(loss, inBook)
+    const inBook = isBookMove(seen)
+    const isBest = !!best && !!played && best.move.san === played.move.san
+    const resultGrade = grade(loss, inBook, isBest)
     counts[move.color][resultGrade] += 1
     accuracy[move.color].push(moveAccuracy(loss))
     reviewed.push({

@@ -1383,6 +1383,14 @@ main {
   color: transparent;
 }
 
+.move-row .move-san {
+  padding: 0 6px;
+  border-radius: 3px;
+  color: #eeeeee;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .empty-moves {
   display: flex;
   gap: 8px;

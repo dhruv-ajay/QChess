@@ -212,10 +212,8 @@ export function Analysis() {
               {Array.from({ length: Math.ceil(history.length / 2) }, (_, row) => (
                 <div className="move-row" key={row}>
                   <span>{row + 1}.</span>
-                  <button onClick={() => playAgain(row * 2)}>{history[row * 2]}</button>
-                  <button onClick={() => playAgain(row * 2 + 1)}>
-                    {history[row * 2 + 1] ?? ''}
-                  </button>
+                  <span className="move-san">{history[row * 2]}</span>
+                  <span className="move-san">{history[row * 2 + 1] ?? ''}</span>
                 </div>
               ))}
             </div>
@@ -256,10 +254,4 @@ export function Analysis() {
       </aside>
     </section>
   )
-
-  function playAgain(ply: number) {
-    const replay = new Chess()
-    for (const move of history.slice(0, ply + 1)) replay.move(move)
-    setGame(replay)
-  }
 }

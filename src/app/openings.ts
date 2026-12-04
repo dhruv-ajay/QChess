@@ -79,11 +79,8 @@ export function openingName(moves: string[]) {
   return name
 }
 
-export function isBook(moves: string[]) {
-  if (moves.length > 12) return false
-  return BOOK.some(
-    ([sequence]) =>
-      moves.join(' ') === sequence ||
-      moves.join(' ').startsWith(`${sequence} `),
-  )
+/** True when the played line exactly matches a known opening line. */
+export function isBookMove(moves: string[]) {
+  if (!moves.length || moves.length > 12) return false
+  return BOOK.some(([sequence]) => moves.join(' ') === sequence)
 }
