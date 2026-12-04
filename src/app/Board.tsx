@@ -25,6 +25,9 @@ export function Board({
   turn,
   enabled,
   onMove,
+  showCoordinates = true,
+  showLegal = true,
+  autoQueen = false,
 }: {
   fen: string
   pgn: string
@@ -32,6 +35,9 @@ export function Board({
   turn: Color
   enabled: boolean
   onMove: (from: Square, to: Square, promotion?: string) => void
+  showCoordinates?: boolean
+  showLegal?: boolean
+  autoQueen?: boolean
 }) {
   const [selection, setSelection] = useState<Square | null>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
@@ -108,8 +114,10 @@ export function Board({
       .filter((m) => m.to === to)
     if (!moves.length) return
     setSelection(null)
-    if (moves.some((m) => m.promotion)) setPromotion({ from, to })
-    else onMove(from, to)
+    if (moves.some((m) => m.promotion)) {
+      if (autoQueen) onMove(from, to, 'q')
+      else setPromotion({ from, to })
+    } else onMove(from, to)
   }
   const select = (square: Square) => {
     if (selected && legal.includes(square)) {
@@ -185,9 +193,13 @@ export function Board({
                 if (event.detail === 0 || p?.color !== turn) select(square)
               }}
             >
-              {i % 8 === 0 && <span className="rank">{square[1]}</span>}
-              {i >= 56 && <span className="file">{square[0]}</span>}
-              {legal.includes(square) && (
+              {showCoordinates && i % 8 === 0 && (
+                <span className="rank">{square[1]}</span>
+              )}
+              {showCoordinates && i >= 56 && (
+                <span className="file">{square[0]}</span>
+              )}
+              {showLegal && legal.includes(square) && (
                 <span className={p ? 'capture-ring' : 'move-dot'} />
               )}
             </button>

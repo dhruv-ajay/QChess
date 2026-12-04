@@ -1,10 +1,12 @@
 # QChess
 
-QChess is a small, quiet chess room for the browser. It has original SVG pieces,
-a responsive board with drag or click moves, four time controls, public games,
-private invite links and codes, three bot levels, eight mate-in-one puzzles, move
-replay, PGN export, board themes and optional Sign in with Freebuff. No account
-is needed to play another person.
+QChess is a chess room for the browser with original SVG pieces and a responsive
+board. Play 14 bots from 400 to 2600 Elo, solve 18 puzzles (including a timed
+Puzzle Rush), work through interactive lessons, analyse any position with the
+built-in engine, review finished games move by move, and track a local rating,
+record and badges. Online play adds public games, private invite links and codes,
+replay, PGN export and optional Sign in with Freebuff. No account is needed to
+play another person.
 
 ## Run locally
 
@@ -17,8 +19,8 @@ Open http://127.0.0.1:5184. Vite starts the React app and the Cloudflare Worker;
 the local D1 schema is created on the first API request.
 
 Use two different browser profiles to play both sides. Two tabs in one profile
-are the same guest. The computer is available without a second player; it runs
-in a browser Worker so its search does not block board interaction.
+are the same guest. The bots are available without a second player; every search
+runs in a browser Worker (`src/app/engine.ts`) so it never blocks the board.
 
 ```sh
 npm run typecheck
@@ -40,9 +42,10 @@ WebSocket updates locally.
 ## Hosting on GitHub Pages
 
 `npm run build:pages` creates a static browser edition for a GitHub Pages project
-named `QChess`. It keeps the board, three bots, puzzles and board themes. Online
-rooms, invite codes, accounts and history need the Cloudflare Worker and are
-hidden from this build.
+named `QChess`. It keeps the board, all 14 bots, puzzles and Puzzle Rush, lessons,
+the analysis board, game review, profiles and board themes. Online rooms, invite
+codes, accounts and history need the Cloudflare Worker and are hidden from this
+build.
 
 The workflow in `.github/workflows/pages.yml` builds and deploys `dist/client` on
 pushes to `main` or `master`. In the repository, open **Settings → Pages** and

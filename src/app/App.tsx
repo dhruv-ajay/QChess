@@ -13,7 +13,9 @@ import {
   CircleHelp,
   Clock3,
   Copy,
+  Cpu,
   Flag,
+  GraduationCap,
   History,
   Link2,
   LoaderCircle,
@@ -21,9 +23,11 @@ import {
   Plus,
   Puzzle,
   RotateCcw,
+  Settings as SettingsIcon,
   Shuffle,
   Swords,
   Trophy,
+  UserRound,
   Users,
   Volume2,
   VolumeX,
@@ -31,7 +35,26 @@ import {
 } from 'lucide-react'
 import { Board } from './Board'
 import { Piece } from './Piece'
-import { Puzzles } from './Puzzles'
+import { Puzzles, PUZZLE_COUNT } from './Puzzles'
+import { Lessons } from './Lessons'
+import { Analysis } from './Analysis'
+import { ProfilePanel } from './Profile'
+import { BotPicker } from './BotPicker'
+import { SettingsPanel } from './SettingsPanel'
+import { Review } from './Review'
+import { BOTS, FEATURED_BOTS } from './bots'
+import type { Bot as BotProfile } from './bots'
+import { loadSettings, saveSettings, type Settings } from './settings'
+import {
+  completeLesson,
+  loadProfile,
+  recordGame,
+  recordPuzzle,
+  saveProfile,
+  type Profile,
+} from './profile'
+import { openingName } from './openings'
+import { EngineClient } from './engineClient'
 import {
   CONTROLS,
   finish,
@@ -128,36 +151,6 @@ function PlayerBar({
   )
 }
 const blank = new Chess()
-type BotLevel = 'easy' | 'medium' | 'hard'
-const BOTS: {
-  level: BotLevel
-  name: string
-  rating: string
-  blurb: string
-  initial: string
-}[] = [
-  {
-    level: 'easy',
-    name: 'Pip',
-    rating: '600',
-    blurb: 'Learning the moves',
-    initial: 'P',
-  },
-  {
-    level: 'medium',
-    name: 'Rook',
-    rating: '1200',
-    blurb: 'Solid club player',
-    initial: 'R',
-  },
-  {
-    level: 'hard',
-    name: 'Nova',
-    rating: '1800',
-    blurb: 'Sharp and tactical',
-    initial: 'N',
-  },
-]
 export function App() {
   const [session, setSession] = useState<Session | null>(
     STATIC_PAGES
@@ -173,13 +166,20 @@ export function App() {
     wins: number
     draws: number
   } | null>(null)
-  const [panel, setPanel] = useState<'play' | 'history' | 'puzzles'>('play')
+  const [panel, setPanel] = useState<
+    'play' | 'history' | 'puzzles' | 'learn' | 'analysis' | 'profile'
+  >('play')
   const [control, setControl] = useState(2)
-  const [botLevel, setBotLevel] = useState<BotLevel>('medium')
   const [color, setColor] = useState<'w' | 'b' | 'random'>('random')
   const [flipped, setFlipped] = useState(false)
-  const [sound, setSound] = useState(true)
-  const [theme, setTheme] = useState(0)
+  const [bot, setBot] = useState<BotProfile | null>(null)
+  const [botSeat, setBotSeat] = useState<Color>('b')
+  const [botPicker, setBotPicker] = useState(false)
+  const [pickerBot, setPickerBot] = useState('rook')
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settings, setSettings] = useState<Settings>(loadSettings)
+  const [profile, setProfile] = useState<Profile>(loadProfile)
+  const [reviewOpen, setReviewOpen] = useState(false)
   const [review, setReview] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -196,7 +196,12 @@ export function App() {
   const offset = useRef(0),
     lastRevision = useRef(-1),
     gameId = useRef<string | null>(null),
+    recorded = useRef<string | null>(null),
     audio = useRef<AudioContext | null>(null)
+  const engine = useMemo(() => new EngineClient(), [])
+  useEffect(() => saveSettings(settings), [settings])
+  useEffect(() => saveProfile(profile), [profile])
+  useEffect(() => () => engine.close(), [engine])
   const current = practice ? publicGame(practice, 'practice-you', now) : game
   const active = current?.status === 'playing',
     waiting = current?.status === 'waiting'
@@ -333,50 +338,72 @@ export function App() {
     refresh,
   ])
   useEffect(() => {
-    if (!practice || practice.status !== 'playing' || turn !== 'b') return
-    const worker = new Worker(new URL('./computer.ts', import.meta.url), {
-      type: 'module',
-    })
+    if (!practice || !bot || practice.status !== 'playing' || turn !== botSeat)
+      return
+    let live = true
     const snapshot = practice
-    worker.onmessage = ({
-      data,
-    }: MessageEvent<{ move: string; revision: number }>) => {
-      const chess = new Chess()
-      if (snapshot.pgn) chess.loadPgn(snapshot.pgn)
-      const move = chess.move(data.move)
-      if (move)
-        setPractice((previous) =>
-          previous?.revision === data.revision
-            ? {
-                ...moveGame(
-                  previous,
-                  'practice-computer',
-                  move.from,
-                  move.to,
-                  move.promotion,
-                  Date.now(),
-                ),
-                revision: previous.revision + 1,
-              }
-            : previous,
-        )
-    }
-    const timer = setTimeout(
-      () =>
-        worker.postMessage({
-          pgn: snapshot.pgn,
-          revision: snapshot.revision,
-          level: botLevel,
-        }),
-      420,
-    )
+    const timer = setTimeout(() => {
+      engine
+        .move(snapshot.fen, bot.id)
+        .then((result) => {
+          if (!live || !result.move) return
+          setPractice((previous) => {
+            if (!previous || previous.revision !== snapshot.revision)
+              return previous
+            const chess = new Chess(previous.fen)
+            let played
+            try {
+              played = chess.move(result.move!)
+            } catch {
+              return previous
+            }
+            if (!played) return previous
+            return {
+              ...moveGame(
+                previous,
+                'practice-computer',
+                played.from,
+                played.to,
+                played.promotion,
+                Date.now(),
+              ),
+              revision: previous.revision + 1,
+            }
+          })
+        })
+        .catch(() => {
+          if (live) setError('The engine missed its move. Try again.')
+        })
+    }, 380)
     return () => {
+      live = false
       clearTimeout(timer)
-      worker.terminate()
     }
-  }, [practice?.revision, practice?.status, turn, botLevel])
+  }, [engine, practice?.revision, practice?.status, turn, bot, botSeat])
   useEffect(() => {
-    if (!current?.moves.length || !sound) return
+    if (!practice || !bot || practice.status !== 'finished') return
+    if (recorded.current === practice.id) return
+    recorded.current = practice.id
+    const youWin =
+      (practice.result === '1-0' && practice.white?.id === 'practice-you') ||
+      (practice.result === '0-1' && practice.black?.id === 'practice-you')
+    const result: 'win' | 'loss' | 'draw' =
+      practice.result === '½-½' ? 'draw' : youWin ? 'win' : 'loss'
+    setProfile((previous) =>
+      recordGame(previous, {
+        id: practice.id,
+        botId: bot.id,
+        botName: bot.name,
+        botRating: bot.rating,
+        result,
+        moves: practice.moves.length,
+        control: `${practice.minutes}+${practice.increment}`,
+        at: Date.now(),
+      }),
+    )
+  }, [bot, practice])
+  useEffect(() => {
+    if (!current?.moves.length || !settings.sound) return
     try {
       audio.current ??= new AudioContext()
       const ctx = audio.current,
@@ -397,7 +424,7 @@ export function App() {
     } catch {
       /* Audio is optional, including browsers that require a gesture. */
     }
-  }, [current?.moves.length, sound])
+  }, [current?.moves.length, settings.sound])
   useEffect(() => {
     if (practice?.status !== 'playing') return
     const settled = settleClock(practice, now)
@@ -515,23 +542,30 @@ export function App() {
       }
     } else void action('move', { from, to, promotion })
   }
-  const startPractice = (level: BotLevel = botLevel) => {
-    setBotLevel(level)
-    const bot = BOTS.find((item) => item.level === level) ?? BOTS[1]
+  const startBot = (chosen: BotProfile, choice: 'w' | 'b' | 'random' = 'w') => {
+    const seat: Color =
+      choice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : choice
+    const you = { id: 'practice-you', name: session?.name || 'You', sub: null }
+    const rival = { id: 'practice-computer', name: chosen.name, sub: null }
     const game = newGame(
-      { id: 'practice-you', name: session?.name || 'You', sub: null },
-      { ...CONTROLS[control], public: false, color: 'w' },
+      you,
+      { ...CONTROLS[control], public: false, color: seat },
       now,
     )
+    recorded.current = null
+    setBot(chosen)
+    setBotSeat(seat === 'w' ? 'b' : 'w')
     setPractice({
       ...game,
-      black: { id: 'practice-computer', name: bot.name, sub: null },
+      white: seat === 'w' ? you : rival,
+      black: seat === 'w' ? rival : you,
       status: 'playing',
     })
     setReview(null)
     setFlipped(false)
     setGame(null)
     gameId.current = null
+    setBotPicker(false)
     setPanel('play')
     window.scrollTo({ top: 0 })
     history.replaceState(null, '', location.pathname)
@@ -576,7 +610,7 @@ export function App() {
         : ''
   return (
     <div
-      className={`app theme-${theme} ${panel === 'puzzles' ? 'puzzles' : !current || waiting || panel === 'history' ? 'setup' : 'in-game'}`}
+      className={`app theme-${settings.theme} ${settings.animations ? '' : 'no-anim'} ${panel === 'puzzles' ? 'puzzles' : panel === 'learn' || panel === 'analysis' || panel === 'profile' ? 'setup' : !current || waiting || panel === 'history' ? 'setup' : 'in-game'}`}
     >
       <aside className="sidebar">
         <a
@@ -609,6 +643,27 @@ export function App() {
           >
             <Puzzle size={19} />
             Puzzles
+          </button>
+          <button
+            className={panel === 'learn' ? 'nav-item selected' : 'nav-item'}
+            onClick={() => setPanel('learn')}
+          >
+            <GraduationCap size={19} />
+            Learn
+          </button>
+          <button
+            className={panel === 'analysis' ? 'nav-item selected' : 'nav-item'}
+            onClick={() => setPanel('analysis')}
+          >
+            <Cpu size={19} />
+            Analysis
+          </button>
+          <button
+            className={panel === 'profile' ? 'nav-item selected' : 'nav-item'}
+            onClick={() => setPanel('profile')}
+          >
+            <UserRound size={19} />
+            Profile
           </button>
           {!STATIC_PAGES && (
             <button
@@ -658,9 +713,15 @@ export function App() {
             <h1>
               {panel === 'puzzles'
                 ? 'Puzzles'
-                : panel === 'history'
-                  ? 'Your games'
-                  : 'Play chess'}
+                : panel === 'learn'
+                  ? 'Learn chess'
+                  : panel === 'analysis'
+                    ? 'Analysis'
+                    : panel === 'profile'
+                      ? 'Your profile'
+                      : panel === 'history'
+                        ? 'Your games'
+                        : 'Play chess'}
             </h1>
           </div>
           <div className="header-actions">
@@ -668,19 +729,35 @@ export function App() {
               <i />{' '}
               {panel === 'puzzles'
                 ? 'Puzzle trainer'
-                : practice
-                  ? 'Practice'
-                  : STATIC_PAGES
-                    ? 'Browser edition'
-                    : 'Casual chess'}
+                : panel === 'learn'
+                  ? 'Lessons'
+                  : panel === 'analysis'
+                    ? 'Engine room'
+                    : panel === 'profile'
+                      ? 'Local profile'
+                      : practice
+                        ? 'Practice'
+                        : STATIC_PAGES
+                          ? 'Browser edition'
+                          : 'Casual chess'}
             </span>
             <button
               className="icon-button"
               aria-label="Change board colors"
               title="Change board colors"
-              onClick={() => setTheme((theme + 1) % 3)}
+              onClick={() =>
+                setSettings({ ...settings, theme: (settings.theme + 1) % 5 })
+              }
             >
               <Palette size={19} />
+            </button>
+            <button
+              className="icon-button"
+              aria-label="Settings"
+              title="Settings"
+              onClick={() => setSettingsOpen(true)}
+            >
+              <SettingsIcon size={19} />
             </button>
           </div>
         </header>
@@ -697,7 +774,40 @@ export function App() {
           </div>
         )}
         {panel === 'puzzles' ? (
-          <Puzzles />
+          <Puzzles
+            solved={profile.solvedPuzzles}
+            bestRush={profile.rushBest}
+            streak={profile.puzzleStreak}
+            onSolved={(id, rating, done) =>
+              setProfile((previous) => recordPuzzle(previous, id, rating, done))
+            }
+            onRush={(score) =>
+              setProfile((previous) => ({
+                ...previous,
+                rushBest: Math.max(previous.rushBest, score),
+              }))
+            }
+          />
+        ) : panel === 'learn' ? (
+          <Lessons
+            completed={profile.lessons}
+            onComplete={(id) =>
+              setProfile((previous) => completeLesson(previous, id))
+            }
+          />
+        ) : panel === 'analysis' ? (
+          <Analysis />
+        ) : panel === 'profile' ? (
+          <ProfilePanel
+            profile={profile}
+            name={session?.name || 'Local player'}
+            puzzleTotal={PUZZLE_COUNT}
+            onPlay={() => {
+              setPanel('play')
+              setBotPicker(true)
+            }}
+            onPuzzles={() => setPanel('puzzles')}
+          />
         ) : (
           <div className="game-layout">
           <section className="board-column" aria-label="Game">
@@ -722,6 +832,8 @@ export function App() {
                 !!active && current?.seat === turn && review === null && !busy
               }
               onMove={move}
+              showCoordinates={settings.coordinates}
+              showLegal={settings.legalMoves}
             />
             <PlayerBar
               color={bottomColor}
@@ -750,11 +862,13 @@ export function App() {
                 </button>
                 <button
                   className="icon-button"
-                  title={sound ? 'Mute sound' : 'Enable sound'}
-                  aria-label={sound ? 'Mute sound' : 'Enable sound'}
-                  onClick={() => setSound(!sound)}
+                  title={settings.sound ? 'Mute sound' : 'Enable sound'}
+                  aria-label={settings.sound ? 'Mute sound' : 'Enable sound'}
+                  onClick={() =>
+                    setSettings({ ...settings, sound: !settings.sound })
+                  }
                 >
-                  {sound ? <Volume2 size={17} /> : <VolumeX size={17} />}
+                  {settings.sound ? <Volume2 size={17} /> : <VolumeX size={17} />}
                 </button>
               </div>
             </div>
@@ -866,6 +980,11 @@ export function App() {
                       {current.increment}
                       <small>{current.minutes < 10 ? 'Blitz' : 'Rapid'}</small>
                     </h2>
+                    {openingName(current.moves) && (
+                      <span className="opening-name">
+                        {openingName(current.moves)}
+                      </span>
+                    )}
                   </div>
                   <button
                     className="icon-button"
@@ -970,12 +1089,31 @@ export function App() {
                         </h3>
                         <span>{current.reason}</span>
                         <strong>{current.result}</strong>
-                        <button
-                          className="primary"
-                          onClick={practice ? () => startPractice() : home}
-                        >
-                          Play again <RotateCcw size={16} />
-                        </button>
+                        <div className="result-actions">
+                          <button
+                            className="primary"
+                            onClick={
+                              practice && bot
+                                ? () =>
+                                    startBot(
+                                      bot,
+                                      botSeat === 'b' ? 'w' : 'b',
+                                    )
+                                : home
+                            }
+                          >
+                            Play again <RotateCcw size={16} />
+                          </button>
+                          {count > 0 && (
+                            <button
+                              className="secondary"
+                              onClick={() => setReviewOpen(true)}
+                            >
+                              <Cpu size={16} />
+                              Review
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
                     {current.status === 'cancelled' ? (
@@ -1218,34 +1356,52 @@ export function App() {
                   <div className="bot-section">
                     <div className="section-label">
                       <span>Play a bot</span>
-                      <small>Choose a level</small>
+                      <small>{BOTS.length} opponents</small>
                     </div>
                     <div className="bot-grid">
-                      {BOTS.map((bot) => (
-                        <button
-                          key={bot.level}
-                          className={`bot-card ${botLevel === bot.level ? 'chosen' : ''}`}
-                          onClick={() => startPractice(bot.level)}
-                          disabled={busy || !ready}
-                        >
-                          <span className={`bot-avatar ${bot.level}`}>
-                            {bot.initial}
-                          </span>
-                          <span className="bot-copy">
-                            <strong>{bot.name}</strong>
-                            <small>
-                              {bot.rating} · {bot.blurb}
-                            </small>
-                          </span>
-                          <Bot size={17} />
-                        </button>
-                      ))}
+                      {FEATURED_BOTS.map((id) =>
+                        BOTS.find((entry) => entry.id === id),
+                      )
+                        .filter((entry): entry is BotProfile => !!entry)
+                        .map((entry) => (
+                          <button
+                            key={entry.id}
+                            className="bot-card"
+                            onClick={() => {
+                              setPickerBot(entry.id)
+                              setBotPicker(true)
+                            }}
+                            disabled={busy || !ready}
+                          >
+                            <span
+                              className="bot-face small"
+                              style={{ background: entry.gradient }}
+                            >
+                              {entry.emoji}
+                            </span>
+                            <span className="bot-copy">
+                              <strong>{entry.name}</strong>
+                              <small>
+                                {entry.rating} · {entry.blurb}
+                              </small>
+                            </span>
+                            <Bot size={17} />
+                          </button>
+                        ))}
                     </div>
+                    <button
+                      className="secondary browse-bots"
+                      onClick={() => setBotPicker(true)}
+                      disabled={busy || !ready}
+                    >
+                      <Swords size={16} />
+                      Browse all {BOTS.length} bots
+                    </button>
                   </div>
                   {STATIC_PAGES && (
                     <p className="static-note">
-                      Bots and puzzles run entirely in your browser. Online
-                      games need the QChess server.
+                      {BOTS.length} bots, puzzles, lessons and analysis all run
+                      in your browser. Online games need the QChess server.
                     </p>
                   )}
                 </div>
@@ -1305,6 +1461,32 @@ export function App() {
           </div>
         )}
       </main>
+      <BotPicker
+        open={botPicker}
+        initial={pickerBot}
+        control={control}
+        onControl={setControl}
+        onStart={(chosen, choice) => startBot(chosen, choice)}
+        onClose={() => setBotPicker(false)}
+      />
+      <SettingsPanel
+        open={settingsOpen}
+        settings={settings}
+        onChange={setSettings}
+        onClose={() => setSettingsOpen(false)}
+      />
+      {reviewOpen && current && (
+        <Review
+          pgn={current.pgn}
+          whiteName={current.white?.name || 'White'}
+          blackName={current.black?.name || 'Black'}
+          onJump={(ply) => {
+            setReview(ply)
+            setReviewOpen(false)
+          }}
+          onClose={() => setReviewOpen(false)}
+        />
+      )}
       {(joinOpen || confirm) && (
         <div
           className="modal-backdrop"
